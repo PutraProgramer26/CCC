@@ -115,6 +115,16 @@ function sendCccMail(array $recipients, string $subject, string $text, string $h
             } else {
                 $errorMessage = substr($errorMessage, 0, 120);
             }
+            if (
+                $statusCode === 403
+                && $errorCode === 'ERR_FORBIDDEN'
+                && stripos($errorMessage, 'Outbound sending is disabled for this account') !== false
+            ) {
+                throw new RuntimeException(
+                    'Hostinger menonaktifkan email keluar (HTTP 403 ERR_FORBIDDEN). '
+                    . 'Minta dukungan Hostinger mengaktifkan outbound sending, lalu kirim ulang.'
+                );
+            }
             throw new RuntimeException(
                 'Hostinger Mail API menolak pengiriman (HTTP ' . $statusCode . ')'
                 . ($errorCode !== '' ? ' ' . $errorCode : '')

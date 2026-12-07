@@ -138,6 +138,7 @@ function ensureCccSchema(PDO $connection): void
             approved_by VARCHAR(100) NOT NULL DEFAULT '',
             approved_at VARCHAR(35) NOT NULL DEFAULT '',
             email_status VARCHAR(160) NOT NULL DEFAULT '',
+            email_failure_notification_dismissed TINYINT(1) NOT NULL DEFAULT 0,
             approval_email_status VARCHAR(160) NOT NULL DEFAULT '',
             verifier_answers_json LONGTEXT NULL,
             INDEX idx_ccc_submissions_form_id (form_id),
@@ -152,6 +153,10 @@ function ensureCccSchema(PDO $connection): void
     $approvalEmailStatusColumn = $connection->query("SHOW COLUMNS FROM ccc_submissions LIKE 'approval_email_status'")->fetch();
     if (!$approvalEmailStatusColumn) {
         $connection->exec("ALTER TABLE ccc_submissions ADD COLUMN approval_email_status VARCHAR(160) NOT NULL DEFAULT '' AFTER email_status");
+    }
+    $emailFailureNotificationDismissedColumn = $connection->query("SHOW COLUMNS FROM ccc_submissions LIKE 'email_failure_notification_dismissed'")->fetch();
+    if (!$emailFailureNotificationDismissedColumn) {
+        $connection->exec("ALTER TABLE ccc_submissions ADD COLUMN email_failure_notification_dismissed TINYINT(1) NOT NULL DEFAULT 0 AFTER email_status");
     }
     $verifierAnswersColumn = $connection->query("SHOW COLUMNS FROM ccc_submissions LIKE 'verifier_answers_json'")->fetch();
     if (!$verifierAnswersColumn) {
@@ -218,7 +223,7 @@ function fetchCccData(PDO $connection): array
     }
 
     foreach ($connection->query(
-        'SELECT id, form_id, form_title, verifier_start_question, respondent, respondent_email, supervisor_username, supervisor_name, supervisor_email, answers_json, verifier_answers_json, submitted_at, approval_status, approved_by, approved_at, email_status, approval_email_status FROM ccc_submissions ORDER BY submitted_at, id'
+        'SELECT id, form_id, form_title, verifier_start_question, respondent, respondent_email, supervisor_username, supervisor_name, supervisor_email, answers_json, verifier_answers_json, submitted_at, approval_status, approved_by, approved_at, email_status, email_failure_notification_dismissed, approval_email_status FROM ccc_submissions ORDER BY submitted_at, id'
     ) as $row) {
         $answers = json_decode($row['answers_json'], true);
         if (!is_array($answers)) {
@@ -249,6 +254,7 @@ function fetchCccData(PDO $connection): array
             'approvedBy' => $row['approved_by'],
             'approvedAt' => $row['approved_at'],
             'emailStatus' => $row['email_status'],
+            'emailFailureNotificationDismissed' => (bool) $row['email_failure_notification_dismissed'],
             'approvalEmailStatus' => $row['approval_email_status'],
         ];
     }
@@ -272,9 +278,9 @@ function persistCccData(PDO $connection, array $data, array $previousData): void
     );
     $deleteFormStatement = $connection->prepare('DELETE FROM ccc_forms WHERE id = :id');
     $submissionStatement = $connection->prepare(
-        'INSERT INTO ccc_submissions (id, form_id, form_title, verifier_start_question, respondent, respondent_email, supervisor_username, supervisor_name, supervisor_email, answers_json, verifier_answers_json, submitted_at, approval_status, approved_by, approved_at, email_status, approval_email_status)
-         VALUES (:id, :form_id, :form_title, :verifier_start_question, :respondent, :respondent_email, :supervisor_username, :supervisor_name, :supervisor_email, :answers_json, :verifier_answers_json, :submitted_at, :approval_status, :approved_by, :approved_at, :email_status, :approval_email_status)
-         ON DUPLICATE KEY UPDATE form_id = VALUES(form_id), form_title = VALUES(form_title), verifier_start_question = VALUES(verifier_start_question), respondent = VALUES(respondent), respondent_email = VALUES(respondent_email), supervisor_username = VALUES(supervisor_username), supervisor_name = VALUES(supervisor_name), supervisor_email = VALUES(supervisor_email), answers_json = VALUES(answers_json), verifier_answers_json = VALUES(verifier_answers_json), submitted_at = VALUES(submitted_at), approval_status = VALUES(approval_status), approved_by = VALUES(approved_by), approved_at = VALUES(approved_at), email_status = VALUES(email_status), approval_email_status = VALUES(approval_email_status)'
+        'INSERT INTO ccc_submissions (id, form_id, form_title, verifier_start_question, respondent, respondent_email, supervisor_username, supervisor_name, supervisor_email, answers_json, verifier_answers_json, submitted_at, approval_status, approved_by, approved_at, email_status, email_failure_notification_dismissed, approval_email_status)
+         VALUES (:id, :form_id, :form_title, :verifier_start_question, :respondent, :respondent_email, :supervisor_username, :supervisor_name, :supervisor_email, :answers_json, :verifier_answers_json, :submitted_at, :approval_status, :approved_by, :approved_at, :email_status, :email_failure_notification_dismissed, :approval_email_status)
+         ON DUPLICATE KEY UPDATE form_id = VALUES(form_id), form_title = VALUES(form_title), verifier_start_question = VALUES(verifier_start_question), respondent = VALUES(respondent), respondent_email = VALUES(respondent_email), supervisor_username = VALUES(supervisor_username), supervisor_name = VALUES(supervisor_name), supervisor_email = VALUES(supervisor_email), answers_json = VALUES(answers_json), verifier_answers_json = VALUES(verifier_answers_json), submitted_at = VALUES(submitted_at), approval_status = VALUES(approval_status), approved_by = VALUES(approved_by), approved_at = VALUES(approved_at), email_status = VALUES(email_status), email_failure_notification_dismissed = VALUES(email_failure_notification_dismissed), approval_email_status = VALUES(approval_email_status)'
     );
 
     $connection->beginTransaction();
@@ -350,6 +356,7 @@ function persistCccData(PDO $connection, array $data, array $previousData): void
                 'approved_by' => $submission['approvedBy'],
                 'approved_at' => $submission['approvedAt'],
                 'email_status' => $submission['emailStatus'],
+                'email_failure_notification_dismissed' => (int) ($submission['emailFailureNotificationDismissed'] ?? false),
                 'approval_email_status' => $submission['approvalEmailStatus'] ?? '',
             ]);
         }

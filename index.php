@@ -2013,6 +2013,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             redirectTo($currentUser && $currentUser['role'] === 'Respondent' ? 'page=my-submissions' : 'page=submitted');
         }
 
+        if ($action === 'clear_email_notifications' && $currentUser && $currentUser['role'] === 'Administrator') {
+            $clearedCount = 0;
+            foreach ($data['submissions'] as &$submission) {
+                if (!str_starts_with($submission['emailStatus'], 'Terkirim')
+                    && !($submission['emailFailureNotificationDismissed'] ?? false)) {
+                    $submission['emailFailureNotificationDismissed'] = true;
+                    $clearedCount++;
+                }
+            }
+            unset($submission);
+            if ($clearedCount > 0) {
+                saveData($dataFile, $data);
+            }
+            setFlash('success', $clearedCount > 0
+                ? 'Notifikasi email gagal berhasil dibersihkan. Data checklist dan status email tetap tersimpan.'
+                : 'Tidak ada notifikasi email gagal untuk dibersihkan.');
+            redirectTo('page=my-submissions');
+        }
+
+        if ($action === 'restore_email_notifications' && $currentUser && $currentUser['role'] === 'Administrator') {
+            $restoredCount = 0;
+            foreach ($data['submissions'] as &$submission) {
+                if (!str_starts_with($submission['emailStatus'], 'Terkirim')
+                    && ($submission['emailFailureNotificationDismissed'] ?? false)) {
+                    $submission['emailFailureNotificationDismissed'] = false;
+                    $restoredCount++;
+                }
+            }
+            unset($submission);
+            if ($restoredCount > 0) {
+                saveData($dataFile, $data);
+            }
+            setFlash('success', $restoredCount > 0
+                ? 'Notifikasi email gagal ditampilkan kembali.'
+                : 'Tidak ada notifikasi email gagal yang disembunyikan.');
+            redirectTo('page=my-submissions');
+        }
+
         if ($action === 'resend_email' && $currentUser && $currentUser['role'] === 'Administrator') {
             $submissionId = (string) ($_POST['submission_id'] ?? '');
             $submissionIndex = null;
@@ -2029,6 +2067,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Notifikasi untuk checklist ini sudah berhasil dikirim.');
             }
 
+            $data['submissions'][$submissionIndex]['emailFailureNotificationDismissed'] = false;
             try {
                 require_once __DIR__ . DIRECTORY_SEPARATOR . 'send_approval_email.php';
                 sendCccApprovalEmail($data['submissions'][$submissionIndex]);
@@ -2873,13 +2912,22 @@ $theme = $user && ($user['theme'] ?? 'light') === 'dark' ? 'dark' : 'light';
                         $approvedCount = count(array_filter($visibleSubmissions, static fn(array $item): bool => $item['status'] === 'Disetujui'));
                         $emailFailures = count(array_filter($visibleSubmissions, static fn(array $item): bool => !str_starts_with($item['emailStatus'], 'Terkirim')));
                         $emailRetries = $role === 'Administrator'
-                            ? array_values(array_filter($visibleSubmissions, static fn(array $item): bool => !str_starts_with($item['emailStatus'], 'Terkirim')))
+                            ? array_values(array_filter($visibleSubmissions, static fn(array $item): bool => !str_starts_with($item['emailStatus'], 'Terkirim') && !($item['emailFailureNotificationDismissed'] ?? false)))
+                            : [];
+                        $dismissedEmailRetries = $role === 'Administrator'
+                            ? array_values(array_filter($visibleSubmissions, static fn(array $item): bool => !str_starts_with($item['emailStatus'], 'Terkirim') && ($item['emailFailureNotificationDismissed'] ?? false)))
                             : [];
                         $supervisorCount = count($supervisors);
                     ?>
                     <?php if ($emailRetries): ?>
                         <section class="panel">
-                            <div class="panel-head"><div><h2 class="panel-title">Notifikasi email gagal</h2><div class="panel-subtitle">Kirim ulang setelah konfigurasi email diperbaiki.</div></div></div>
+                            <div class="panel-head"><div><h2 class="panel-title">Notifikasi email gagal</h2><div class="panel-subtitle">Jika muncul HTTP 403 ERR_FORBIDDEN, minta Hostinger mengaktifkan outbound sending sebelum mengirim ulang.</div></div>
+                                <form method="post" onsubmit="return confirm('Bersihkan semua notifikasi email gagal? Data checklist dan status email tetap tersimpan.')">
+                                    <input type="hidden" name="csrf" value="<?= $csrf ?>">
+                                    <input type="hidden" name="action" value="clear_email_notifications">
+                                    <button class="btn btn-light btn-small" type="submit">Bersihkan notifikasi</button>
+                                </form>
+                            </div>
                             <?php foreach ($emailRetries as $failedEmail): ?>
                                 <form method="post" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;border-top:1px solid var(--line);padding:12px 0">
                                     <input type="hidden" name="csrf" value="<?= $csrf ?>">
@@ -2889,6 +2937,17 @@ $theme = $user && ($user['theme'] ?? 'light') === 'dark' ? 'dark' : 'light';
                                     <button class="btn btn-light btn-small" type="submit">Kirim ulang</button>
                                 </form>
                             <?php endforeach; ?>
+                        </section>
+                    <?php endif; ?>
+                    <?php if ($dismissedEmailRetries): ?>
+                        <section class="panel">
+                            <div class="panel-head"><div><h2 class="panel-title">Notifikasi email gagal dibersihkan</h2><div class="panel-subtitle">Status email dan data checklist tetap tersimpan. Tampilkan kembali untuk mengakses kirim ulang.</div></div>
+                                <form method="post">
+                                    <input type="hidden" name="csrf" value="<?= $csrf ?>">
+                                    <input type="hidden" name="action" value="restore_email_notifications">
+                                    <button class="btn btn-light btn-small" type="submit">Tampilkan kembali</button>
+                                </form>
+                            </div>
                         </section>
                     <?php endif; ?>
                     <div class="page-heading"><div><div class="eyebrow"><?= $role === 'Administrator' ? 'Overview · All operations' : (in_array($role, ['PJO', 'HSE'], true) ? 'Review · All checklists' : 'Review · Assigned checklists') ?></div><h1><?= $page === 'my-submissions' ? 'Riwayat checklist' : 'Dashboard' ?></h1><p><?= $role === 'Administrator' ? 'Pantau jawaban responden, status verifikasi, dan notifikasi email.' : (in_array($role, ['PJO', 'HSE'], true) ? 'Lihat seluruh riwayat checklist; verifikasi hanya tersedia jika email tujuan Supervisor sama dengan email Anda.' : 'Verifikasi checklist yang ditujukan kepada Anda.') ?></p></div><?php if ($role === 'Administrator'): ?><a class="btn btn-primary" href="index.php?page=forms">＋ Kelola form</a><?php endif; ?></div>
